@@ -1,5 +1,6 @@
 
 import { Types } from "mongoose";
+import { IAuthUser } from "../modules/auth/auth.interface.js";
 
 export type UserRole =
   | "USER"
@@ -40,3 +41,28 @@ export type VisitStatus =
   | "CANCELLED";
 
 export type ObjectId = Types.ObjectId;
+
+
+export interface ClientToServerEvents {
+  "notification:read": (notificationId: string) => void;
+}
+
+export interface ServerToClientEvents {
+  "notification:new": (notification: {
+    id: string;
+    title: string;
+    message: string;
+    createdAt: string;
+  }) => void;
+
+  "socket:connected": (data: {
+    userId: string;
+    message: string;
+  }) => void;
+}
+
+export interface InterServerEvents {}
+
+export interface SocketData {
+  user: IAuthUser;
+}

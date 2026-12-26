@@ -4,18 +4,22 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "rootDir": ".",
-    "outDir": "dist",
+
+    "rootDir": "./src",
+    "outDir": "./dist",
+
     "strict": true,
-    "esModuleInterop": true,
+    "noImplicitAny": true,
+    "noUncheckedIndexedAccess": true,
+
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
-    "noImplicitAny": true,
-    "noUncheckedIndexedAccess": true,
+
     "declaration": true,
     "sourceMap": true,
-    "types": ["node"]
+
+    "types": ["node", "bun"]
   },
   "include": ["src/**/*.ts"],
   "exclude": ["node_modules", "dist"]
