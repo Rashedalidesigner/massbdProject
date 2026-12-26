@@ -1,49 +1,98 @@
+import { Server } from "socket.io";
+import type { Server as HttpServer } from "node:http";
 
-import jwt from "jsonwebtoken";
-import type { Socket } from "socket.io";
+import { socketAuth } from "../middlewares/socket-auth.middleware.js";
 
+import type {
+  ClientToServerEvents,
+  ServerToClientEvents,
+  InterServerEvents,
+  SocketData,
+} from "../types/types.js";
 import { env } from "../config/env.js";
-import { ClientToServerEvents, InterServerEvents, ServerToClientEvents, SocketData } from "../types/types.js";
-import { IAccessTokenPayload, IAuthUser } from "../modules/auth/auth.interface.js";
 
-
-type AppSocket = Socket<
+type AppSocketServer = Server<
   ClientToServerEvents,
   ServerToClientEvents,
   InterServerEvents,
   SocketData
 >;
 
-export const socketAuth = (
-  socket: AppSocket,
-  next: (error?: Error) => void
-) => {
-  try {
-    const token = socket.handshake.auth?.token;
+let io: AppSocketServer | null = null;
 
-    if (!token || typeof token !== "string") {
-      return next(new Error("Authentication token is required"));
+// Initialize Socket.IO
+export const initializeSocket = (
+  httpServer: HttpServer,
+): AppSocketServer => {
+  io = new Server<
+    ClientToServerEvents,
+    ServerToClientEvents,
+    InterServerEvents,
+    SocketData
+  >(httpServer, {
+    cors: {
+      origin: env.CLIENT_URL,
+      credentials: true,
+      methods: ["GET", "POST"],
+    },
+
+    transports: ["websocket", "polling"],
+
+    pingTimeout: 60000,
+    pingInterval: 25000,
+  });
+
+  // Authentication middleware
+  io.use(socketAuth);
+
+  // Connection handler
+  io.on("connection", (socket) => {
+    const user = socket.data.user;
+
+    if (!user?.userId) {
+      socket.disconnect();
+      return;
     }
 
-    const decoded = jwt.verify(
-      token,
-      env.jwt_access_secret
-    ) as IAccessTokenPayload;
+    // Join private user room
+    const userRoom = `user:${user.userId}`;
 
-    const user: IAuthUser = {
-      userId: decoded.userId,
-      email: decoded.email,
-      role: decoded.role,
-    };
+    socket.join(userRoom);
 
-    if (!user.userId || !user.email || !user.role) {
-      return next(new Error("Invalid authentication token"));
-    }
+    console.log(
+      `Socket connected: ${user.userId}`,
+    );
 
-    socket.data.user = user;
+    console.log(
+      `Joined room: ${userRoom}`,
+    );
 
-    next();
-  } catch {
-    next(new Error("Invalid or expired authentication token"));
+    // Optional client event
+    socket.on("notification:join", () => {
+      socket.join(userRoom);
+    });
+
+    // Disconnect handler
+    socket.on("disconnect", (reason) => {
+      console.log(
+        `Socket disconnected: ${user.userId}`,
+        reason,
+      );
+    });
+  });
+
+  console.log("Socket.IO initialized successfully");
+
+  return io;
+};
+
+// Get Socket.IO instance
+export const getIO = (): AppSocketServer => {
+  if (!io) {
+    throw new Error(
+      "Socket.IO has not been initialized",
+    );
   }
+
+  return io;
 };

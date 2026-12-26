@@ -1,15 +1,12 @@
+import mongoose, {
+  Schema,
+  type Model,
+} from "mongoose";
 
-import { Schema, model } from "mongoose";
+import type { IVisitRequest } from "./visit-request.interface.js";
 
-const visitRequestSchema = new Schema(
+const visitRequestSchema = new Schema<IVisitRequest>(
   {
-    listing: {
-      type: Schema.Types.ObjectId,
-      ref: "Listing",
-      required: true,
-      index: true,
-    },
-
     seeker: {
       type: Schema.Types.ObjectId,
       ref: "User",
@@ -17,56 +14,68 @@ const visitRequestSchema = new Schema(
       index: true,
     },
 
-    owner: {
+    listing: {
       type: Schema.Types.ObjectId,
-      ref: "User",
+      ref: "Listing",
       required: true,
+      index: true,
     },
 
-    requestedDate: {
+    visitDate: {
       type: Date,
       required: true,
     },
 
-    requestedTime: {
+    message: {
       type: String,
-      required: true,
+      trim: true,
+      maxlength: 1000,
     },
-
-    proposedDate: Date,
-    proposedTime: String,
-
-    message: String,
 
     status: {
       type: String,
       enum: [
-        "PENDING",
+        "REQUESTED",
         "ACCEPTED",
-        "RESCHEDULED",
-        "DECLINED",
-        "COMPLETED",
+        "REJECTED",
         "CANCELLED",
+        "COMPLETED",
       ],
-      default: "PENDING",
+      default: "REQUESTED",
       index: true,
     },
 
-    ownerResponse: String,
+    ownerResponse: {
+      type: String,
+      trim: true,
+      maxlength: 1000,
+    },
+
+    respondedAt: {
+      type: Date,
+    },
   },
   {
     timestamps: true,
     versionKey: false,
-  }
+  },
 );
 
+// Useful for seeker and owner dashboards.
 visitRequestSchema.index({
   seeker: 1,
-  listing: 1,
-  status: 1,
+  createdAt: -1,
 });
 
-export const VisitRequest = model(
-  "VisitRequest",
-  visitRequestSchema
-);
+visitRequestSchema.index({
+  listing: 1,
+  status: 1,
+  createdAt: -1,
+});
+
+export const VisitRequest: Model<IVisitRequest> =
+  (mongoose.models.VisitRequest as Model<IVisitRequest>) ||
+  mongoose.model<IVisitRequest>(
+    "VisitRequest",
+    visitRequestSchema,
+  );

@@ -2,42 +2,53 @@
 import { Router } from "express";
 
 import { AuthController } from "./auth.controller.js";
-import { AuthValidation } from "./auth.validation.js";
+
+import {
+  registerSchema,
+  loginSchema,
+  changePasswordSchema,
+} from "./auth.validation.js";
 
 import validateRequest from "../../middlewares/validate.middleware.js";
 import authMiddleware from "../../middlewares/auth.middleware.js";
-import catchAsync from "../../utils/CatchAsync.js";
 
 const router = Router();
 
 // Public routes
 router.post(
   "/register",
-  validateRequest(AuthValidation.registerSchema),
-  catchAsync(AuthController.register)
+  validateRequest(registerSchema),
+  AuthController.register
 );
 
 router.post(
   "/login",
-  validateRequest(AuthValidation.loginSchema),
-  catchAsync(AuthController.login)
+  validateRequest(loginSchema),
+  AuthController.login
 );
 
 router.post(
-  "/refresh",
-  catchAsync(AuthController.refreshToken)
+  "/refresh-token",
+  AuthController.refreshToken
+);
+
+router.post(
+  "/logout",
+  AuthController.logout
 );
 
 // Protected routes
-router.post(
-  "/logout",
-  catchAsync(AuthController.logout)
-);
-
 router.get(
   "/me",
   authMiddleware,
-  catchAsync(AuthController.getMe)
+  AuthController.getMe
 );
 
-export default router;
+router.patch(
+  "/change-password",
+  authMiddleware,
+  validateRequest(changePasswordSchema),
+  AuthController.changePassword
+);
+
+export const AuthRouter = router;

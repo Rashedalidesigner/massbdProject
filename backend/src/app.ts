@@ -9,6 +9,18 @@ import notFoundHandler from "./middlewares/not-found.middleware.js";
 import catchAsync from "./utils/CatchAsync.js";
 import AppError from "./utils/AppError.js";
 import globalErrorHandler from "./middlewares/goable-error.middleware.js";
+import { AuthRouter } from "./modules/auth/auth.route.js";
+import { ListingRoute } from "./modules/listing/listing.route.js";
+import { WishlistRoute } from "./modules/wishlist/wishlist.route.js";
+import { visitRequest } from "./modules/visit-request/visit-request.route.js";
+import { savedArea } from "./modules/saved-area/saved-area.route.js";
+import { NotificationRoute } from "./modules/notification/notification.route.js";
+import { ConversationRoute } from "./modules/conversation/conversation.route.js";
+import { MessageRoute } from "./modules/message/message.route.js";
+import { RoommateRoute } from "./modules/roommate/roommate.route.js";
+import { BookingRoute } from "./modules/booking/booking.route.js";
+import { ReportRoute } from "./modules/report/report.route.js";
+import { AnalyticsRoute } from "./modules/analytics/analytics.route.js";
 
 const app = express();
 
@@ -59,7 +71,18 @@ app.get(
   })
 );
 
-
+app.use("/api/auth",AuthRouter)
+app.use("/api/listing",ListingRoute)
+app.use("/api/wishlist",WishlistRoute)
+app.use("/api/visit-requests",visitRequest)
+app.use("/api/saved-area",savedArea)
+app.use("/api/notifications",NotificationRoute)
+app.use("/api/conversations", ConversationRoute);
+app.use("/api/messages",MessageRoute)
+app.use("/api/roommate",RoommateRoute)
+app.use("/api/bookings",BookingRoute)
+app.use("/api/reports", ReportRoute);
+app.use("/api/analytics",AnalyticsRoute)
 // 404 handler (must be after all routes)
 app.use(notFoundHandler);
 

@@ -1,12 +1,15 @@
 
 import type { RequestHandler } from "express";
-import jwt from "jsonwebtoken";
 
-import { env } from "../config/env.js";
 import AppError from "../utils/AppError.js";
-import { IAccessTokenPayload, IAuthUser } from "../modules/auth/auth.interface.js";
+import { verifyAccessToken } from "../utils/Token.js";
+import { User } from "../modules/users/user.model.js";
 
-const authMiddleware: RequestHandler = (req, _res, next) => {
+const authMiddleware: RequestHandler = async (
+  req,
+  _res,
+  next
+) => {
   try {
     const authorization = req.headers.authorization;
 
@@ -15,54 +18,43 @@ const authMiddleware: RequestHandler = (req, _res, next) => {
         ? authorization.slice(7)
         : undefined;
 
-    const token =
-      bearerToken || req.cookies?.accessToken;
+    const token = bearerToken || req.cookies?.accessToken;
 
     if (!token) {
       throw new AppError(401, "Authentication required");
     }
 
-    const decoded = jwt.verify(
-      token,
-      env.jwt_access_secret
-    ) as IAccessTokenPayload;
+    let decoded;
 
-    if (
-      !decoded.userId ||
-      !decoded.email ||
-      !decoded.role
-    ) {
-      throw new AppError(401, "Invalid access token");
+    try {
+      decoded = verifyAccessToken(token);
+    } catch {
+      throw new AppError(401, "Invalid or expired access token");
     }
 
-    const user: IAuthUser = {
-      userId: decoded.userId,
-      email: decoded.email,
-      role: decoded.role,
-    };
+    const user = await User.findById(decoded.userId).select(
+      "_id email role isActive"
+    );
 
-    req.user = user;
+    if (!user || !user.isActive) {
+      throw new AppError(401, "User account is unavailable");
+    }
+
+    if(!user || !user.isBlocked){
+        throw new AppError(401,"User account is Blocked");
+    }
+    if(!user || !user.isDeleted){
+        throw new AppError(401,"User account is Deleted");
+    }
+
+    req.user = {
+      userId: String(user._id),
+      email: user.email,
+      role: user.role,
+    };
 
     next();
   } catch (error) {
-    if (error instanceof AppError) {
-      return next(error);
-    }
-
-    if (
-      error instanceof jwt.TokenExpiredError
-    ) {
-      return next(
-        new AppError(401, "Access token expired")
-      );
-    }
-
-    if (error instanceof jwt.JsonWebTokenError) {
-      return next(
-        new AppError(401, "Invalid access token")
-      );
-    }
-
     next(error);
   }
 };

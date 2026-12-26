@@ -2,81 +2,62 @@
 import type { Request, Response } from "express";
 
 import { AuthService } from "./auth.service.js";
-import type {
-  LoginInput,
-  RegisterInput,
-} from "./auth.validation.js";
+import catchAsync from "../../utils/CatchAsync.js";
+import { env } from "../../config/env.js";
 
+const isProduction = env.NODE_ENV === "production";
 
-const cookieOptions = {
+const accessCookieOptions = {
   httpOnly: true,
-  secure: env.NODE_ENV === "production",
-  sameSite: env.NODE_ENV === "production" ? "none" as const : "lax" as const,
+  secure: isProduction,
+  sameSite: (isProduction ? "none" : "lax") as "none" | "lax",
+  maxAge: 15 * 60 * 1000,
+  path: "/",
 };
 
-import { env } from "../../config/env.js";
-import { IAuthUser } from "./auth.interface.js";
+const refreshCookieOptions = {
+  httpOnly: true,
+  secure: isProduction,
+  sameSite: (isProduction ? "none" : "lax") as "none" | "lax",
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+  path: "/api/v1/auth",
+};
 
 const setAuthCookies = (
   res: Response,
   accessToken: string,
   refreshToken: string
 ) => {
-  res.cookie("accessToken", accessToken, {
-    ...cookieOptions,
-    maxAge: AuthService.ACCESS_COOKIE_MAX_AGE,
-    path: "/",
-  });
-
-  res.cookie("refreshToken", refreshToken, {
-    ...cookieOptions,
-    maxAge: AuthService.REFRESH_COOKIE_MAX_AGE,
-    path: "/api/v1/auth",
-  });
+  res.cookie("accessToken", accessToken, accessCookieOptions);
+  res.cookie("refreshToken", refreshToken, refreshCookieOptions);
 };
 
 const clearAuthCookies = (res: Response) => {
   res.clearCookie("accessToken", {
-    ...cookieOptions,
-    path: "/",
+    ...accessCookieOptions,
+    maxAge: undefined,
   });
 
   res.clearCookie("refreshToken", {
-    ...cookieOptions,
-    path: "/api/v1/auth",
+    ...refreshCookieOptions,
+    maxAge: undefined,
   });
 };
 
-const register = async (
-  req: Request,
-  res: Response
-) => {
-  const payload = res.locals.validated.body as RegisterInput;
-
-  const result = await AuthService.register(payload);
-
-  setAuthCookies(
-    res,
-    result.accessToken,
-    result.refreshToken
-  );
+// Register
+const register = catchAsync(async (req: Request, res: Response) => {
+  const result = await AuthService.register(req.body);
 
   res.status(201).json({
     success: true,
     message: "Registration successful",
-    data: {
-      user: result.user,
-    },
+    data: result,
   });
-};
+});
 
-const login = async (
-  req: Request,
-  res: Response
-) => {
-  const payload = res.locals.validated.body as LoginInput;
-
-  const result = await AuthService.login(payload);
+// Login
+const login = catchAsync(async (req: Request, res: Response) => {
+  const result = await AuthService.login(req.body);
 
   setAuthCookies(
     res,
@@ -89,40 +70,49 @@ const login = async (
     message: "Login successful",
     data: {
       user: result.user,
+      accessToken: result.accessToken,
     },
   });
-};
+});
 
-const refreshToken = async (
-  req: Request,
-  res: Response
-) => {
-  const token = req.cookies?.refreshToken;
+// Refresh token
+const refreshToken = catchAsync(
+  async (req: Request, res: Response) => {
+    const token = req.cookies?.refreshToken;
 
-  const result = await AuthService.refreshAccessToken(token);
+    if (!token) {
+      clearAuthCookies(res);
 
-  setAuthCookies(
-    res,
-    result.accessToken,
-    result.refreshToken
-  );
+      res.status(401).json({
+        success: false,
+        message: "Refresh token is required",
+      });
 
-  res.status(200).json({
-    success: true,
-    message: "Token refreshed successfully",
-    data: {
-      user: result.user,
-    },
-  });
-};
+      return;
+    }
 
-const logout = async (
-  req: Request,
-  res: Response
-) => {
-  const token = req.cookies?.refreshToken;
+    const result = await AuthService.refreshAccessToken(token);
 
-  await AuthService.logout(token);
+    setAuthCookies(
+      res,
+      result.accessToken,
+      result.refreshToken
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Token refreshed successfully",
+      data: {
+        user: result.user,
+        accessToken: result.accessToken,
+      },
+    });
+  }
+);
+
+// Logout
+const logout = catchAsync(async (req: Request, res: Response) => {
+  await AuthService.logout(req.cookies?.refreshToken);
 
   clearAuthCookies(res);
 
@@ -130,24 +120,38 @@ const logout = async (
     success: true,
     message: "Logout successful",
   });
-};
+});
 
-const getMe = async (
-  req: Request,
-  res: Response
-) => {
-  const user = await AuthService.getMe(
-    req.user as IAuthUser
-  );
+// Get current user
+const getMe = catchAsync(async (req: Request, res: Response) => {
+  const result = await AuthService.getMe(req.user!);
 
   res.status(200).json({
     success: true,
-    message: "User profile retrieved successfully",
-    data: {
-      user,
-    },
+    message: "Current user retrieved successfully",
+    data: result,
   });
-};
+});
+
+// Change password
+const changePassword = catchAsync(
+  async (req: Request, res: Response) => {
+    const { currentPassword, newPassword } = req.body;
+
+    const result = await AuthService.changePassword(
+      req.user!,
+      currentPassword,
+      newPassword
+    );
+
+    clearAuthCookies(res);
+
+    res.status(200).json({
+      success: true,
+      message: result.message,
+    });
+  }
+);
 
 export const AuthController = {
   register,
@@ -155,4 +159,5 @@ export const AuthController = {
   refreshToken,
   logout,
   getMe,
+  changePassword,
 };

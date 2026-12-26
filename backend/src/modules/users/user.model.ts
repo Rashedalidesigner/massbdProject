@@ -103,7 +103,10 @@ const userSchema = new Schema(
       default: false,
     },
 
-    lastActive: Date,
+    isActive: {
+      type:Boolean,
+      default:true
+    },
   },
   {
     timestamps: true,

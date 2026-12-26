@@ -1,22 +1,39 @@
 
-import { Schema, model } from "mongoose";
+import mongoose, { Schema, type Model } from "mongoose";
 
-const reportSchema = new Schema(
+import type { IReport } from "./report.interface.js";
+
+const reportSchema = new Schema<IReport>(
   {
     reporter: {
       type: Schema.Types.ObjectId,
       ref: "User",
       required: true,
+      index: true,
     },
 
     targetType: {
       type: String,
-      enum: ["LISTING", "USER", "REVIEW"],
+      enum: ["LISTING", "USER"],
       required: true,
     },
 
     targetId: {
       type: Schema.Types.ObjectId,
+      required: true,
+      refPath: "targetType",
+    },
+
+    type: {
+      type: String,
+      enum: [
+        "LISTING",
+        "USER",
+        "FRAUD",
+        "SPAM",
+        "INAPPROPRIATE_CONTENT",
+        "OTHER",
+      ],
       required: true,
     },
 
@@ -24,26 +41,44 @@ const reportSchema = new Schema(
       type: String,
       enum: [
         "FAKE_LISTING",
-        "SCAM",
         "WRONG_INFORMATION",
+        "SCAM_OR_FRAUD",
+        "HARASSMENT",
+        "SPAM",
         "INAPPROPRIATE_CONTENT",
-        "BROKER",
+        "DUPLICATE_LISTING",
         "OTHER",
       ],
       required: true,
     },
 
-    description: String,
+    description: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 10,
+      maxlength: 2000,
+    },
+
+    evidence: [
+      {
+        url: {
+          type: String,
+          required: true,
+        },
+        publicId: {
+          type: String,
+          required: true,
+        },
+        _id: false,
+      },
+    ],
 
     status: {
       type: String,
-      enum: [
-        "PENDING",
-        "UNDER_REVIEW",
-        "RESOLVED",
-        "REJECTED",
-      ],
+      enum: ["PENDING", "UNDER_REVIEW", "RESOLVED", "REJECTED"],
       default: "PENDING",
+      index: true,
     },
 
     reviewedBy: {
@@ -51,18 +86,48 @@ const reportSchema = new Schema(
       ref: "User",
     },
 
-    adminNote: String,
+    adminNote: {
+      type: String,
+      trim: true,
+      maxlength: 1000,
+    },
+
+    reviewedAt: {
+      type: Date,
+    },
   },
   {
     timestamps: true,
     versionKey: false,
-  }
+  },
 );
+
+// Prevent duplicate active reports from the same user
+reportSchema.index(
+  {
+    reporter: 1,
+    targetType: 1,
+    targetId: 1,
+  },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: { $in: ["PENDING", "UNDER_REVIEW"] },
+    },
+  },
+);
+
+// Admin report filtering
+reportSchema.index({
+  status: 1,
+  createdAt: -1,
+});
 
 reportSchema.index({
   targetType: 1,
   targetId: 1,
-  status: 1,
 });
 
-export const Report = model("Report", reportSchema);
+export const Report: Model<IReport> =
+  (mongoose.models.Report as Model<IReport>) ||
+  mongoose.model<IReport>("Report", reportSchema);

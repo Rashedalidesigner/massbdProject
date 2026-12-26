@@ -1,87 +1,65 @@
 
 import bcrypt from "bcrypt";
-import jwt from "jsonwebtoken";
-import { createHash } from "node:crypto";
+
 
 import AppError from "../../utils/AppError.js";
+
+import type { IAuthUser } from "./auth.interface.js";
+
+
+
 import { env } from "../../config/env.js";
-
-
-import type {
-  LoginInput,
-  RegisterInput,
-} from "./auth.validation.js";
-import { IAuthUser, UserRole } from "./auth.interface.js";
+import { compareToken, createAccessToken, createRefreshToken, hashToken, verifyRefreshToken } from "../../utils/Token.js";
 import { User } from "../users/user.model.js";
 
-const ACCESS_TOKEN_EXPIRES_IN = "15m";
-const REFRESH_TOKEN_EXPIRES_IN = "7d";
-
-const REFRESH_TOKEN_SECRET =
-  process.env.JWT_REFRESH_SECRET || env.jwt_access_secret;
-
-const ACCESS_COOKIE_MAX_AGE = 15 * 60 * 1000;
-const REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-
-const SALT_ROUNDS = 12;
-
-const hashToken = (token: string) => {
-  return createHash("sha256").update(token).digest("hex");
-};
-
-const createAccessToken = (user: IAuthUser) => {
-  return jwt.sign(
-    {
-      userId: user.userId,
-      email: user.email,
-      role: user.role,
-    },
-    env.jwt_access_secret,
-    {
-      expiresIn: ACCESS_TOKEN_EXPIRES_IN,
-    }
-  );
-};
-
-const createRefreshToken = (user: IAuthUser) => {
-  return jwt.sign(
-    {
-      userId: user.userId,
-      email: user.email,
-      role: user.role,
-    },
-    env.jwt_access_secret,
-    {
-      expiresIn: REFRESH_TOKEN_EXPIRES_IN,
-    }
-  );
-};
-
-const createTokens = (user: IAuthUser) => {
-  return {
-    accessToken: createAccessToken(user),
-    refreshToken: createRefreshToken(user),
-  };
-};
-
-const getSafeUser = (user: {
-  _id: unknown;
-  name: string;
-  email: string;
-  phone?: string;
-  role: UserRole;
-}): IAuthUser & {
-  name: string;
-  phone?: string;
-} => ({
+const createAuthUser = (
+  user: {
+    _id: unknown;
+    name: string;
+    email: string;
+    role: IAuthUser["role"];
+  }
+) => ({
   userId: String(user._id),
   name: user.name,
   email: user.email,
-  phone: user.phone,
   role: user.role,
 });
 
-const register = async (payload: RegisterInput) => {
+const issueTokens = async (user: {
+  _id: unknown;
+  email: string;
+  role: IAuthUser["role"];
+}) => {
+  const authUser: IAuthUser = {
+    userId: String(user._id),
+    email: user.email,
+    role: user.role,
+  };
+
+  const accessToken = createAccessToken(authUser);
+  const refreshToken = createRefreshToken(authUser.userId);
+
+  const refreshTokenHash = await hashToken(refreshToken);
+
+  await User.updateOne(
+    { _id: authUser.userId },
+    { $set: { refreshTokenHash } }
+  );
+
+  return {
+    accessToken,
+    refreshToken,
+    user: authUser,
+  };
+};
+
+// Register
+const register = async (payload: {
+  name: string;
+  email: string;
+  password: string;
+}) => {
   const existingUser = await User.findOne({
     email: payload.email,
   });
@@ -92,36 +70,36 @@ const register = async (payload: RegisterInput) => {
 
   const hashedPassword = await bcrypt.hash(
     payload.password,
-    SALT_ROUNDS
+    env.BCRYPT_SALT_ROUNDS
   );
 
   const user = await User.create({
     name: payload.name,
     email: payload.email,
     password: hashedPassword,
-    phone: payload.phone,
     role: "USER",
   });
 
-  const safeUser = getSafeUser(user);
-  const tokens = createTokens(safeUser);
-
-  user.set("refreshTokenHash", hashToken(tokens.refreshToken));
-  await user.save();
-
   return {
-    user: safeUser,
-    ...tokens,
+    user: createAuthUser(user),
   };
 };
 
-const login = async (payload: LoginInput) => {
+// Login
+const login = async (payload: {
+  email: string;
+  password: string;
+}) => {
   const user = await User.findOne({
     email: payload.email,
-  }).select("+password +refreshTokenHash");
+  }).select("+password");
 
   if (!user) {
     throw new AppError(401, "Invalid email or password");
+  }
+
+  if (!user.isActive) {
+    throw new AppError(403, "Your account has been blocked");
   }
 
   const isPasswordMatched = await bcrypt.compare(
@@ -133,116 +111,120 @@ const login = async (payload: LoginInput) => {
     throw new AppError(401, "Invalid email or password");
   }
 
-  if (user.isBlocked) {
-    throw new AppError(403, "Your account has been blocked");
-  }
-
-  const safeUser = getSafeUser(user);
-  const tokens = createTokens(safeUser);
-
-  user.set("refreshTokenHash", hashToken(tokens.refreshToken));
-  await user.save();
-
-  return {
-    user: safeUser,
-    ...tokens,
-  };
+  return issueTokens(user);
 };
 
+// Refresh access token
 const refreshAccessToken = async (refreshToken: string) => {
-  if (!refreshToken) {
-    throw new AppError(401, "Refresh token is required");
-  }
-
-  let decoded: jwt.JwtPayload;
+  let decoded;
 
   try {
-    const verified = jwt.verify(
-      refreshToken,
-      env.jwt_access_secret
-    );
-
-    if (typeof verified === "string") {
-      throw new Error("Invalid token payload");
-    }
-
-    decoded = verified;
+    decoded = verifyRefreshToken(refreshToken);
   } catch {
     throw new AppError(401, "Invalid or expired refresh token");
   }
 
-  const userId = decoded.userId;
-
-  if (typeof userId !== "string") {
-    throw new AppError(401, "Invalid refresh token");
-  }
-
-  const user = await User.findById(userId)
+  const user = await User.findById(decoded.userId)
     .select("+refreshTokenHash");
 
-  if (!user || user.isBlocked || !user.get("refreshTokenHash")) {
-    throw new AppError(401, "Session is no longer valid");
+  if (!user || !user.isActive) {
+    throw new AppError(401, "Session is invalid. Please login again");
   }
 
-  const incomingHash = hashToken(refreshToken);
+  const refreshTokenHash = (user as typeof user & {
+    refreshTokenHash?: string | null;
+  }).refreshTokenHash;
 
-  if (incomingHash !== user.get("refreshTokenHash")) {
-    throw new AppError(401, "Refresh token reuse detected");
+  if (!refreshTokenHash) {
+    throw new AppError(401, "Session is invalid. Please login again");
   }
 
-  const safeUser = getSafeUser(user);
-  const tokens = createTokens(safeUser);
+  const isTokenMatched = await compareToken(
+    refreshToken,
+    refreshTokenHash
+  );
 
-  user.set("refreshTokenHash", hashToken(tokens.refreshToken));
-  await user.save();
+  if (!isTokenMatched) {
+    throw new AppError(401, "Refresh token has been revoked");
+  }
 
-  return {
-    user: safeUser,
-    ...tokens,
-  };
+  // Rotate both tokens on every refresh
+  return issueTokens(user);
 };
 
+// Logout
 const logout = async (refreshToken?: string) => {
   if (!refreshToken) {
-    return { message: "Logged out successfully" };
+    return;
   }
 
   try {
-    const decoded = jwt.verify(
-      refreshToken,
-      env.jwt_access_secret
+    const decoded = verifyRefreshToken(refreshToken);
+
+    await User.updateOne(
+      { _id: decoded.userId },
+      { $set: { refreshTokenHash: null } }
     );
-
-    if (typeof decoded === "string" || !decoded.userId) {
-      return { message: "Logged out successfully" };
-    }
-
-    const user = await User.findById(decoded.userId)
-      .select("+refreshTokenHash");
-
-    if (user?.get("refreshTokenHash")) {
-      const incomingHash = hashToken(refreshToken);
-
-      if (incomingHash === user.get("refreshTokenHash")) {
-        user.set("refreshTokenHash", null);
-        await user.save();
-      }
-    }
   } catch {
-    // An expired or invalid token is already unusable.
+    // Invalid or expired refresh token:
+    // there is no valid session to revoke.
   }
-
-  return { message: "Logged out successfully" };
 };
 
+// Get current user
 const getMe = async (authUser: IAuthUser) => {
-  const user = await User.findById(authUser.userId);
+  const user = await User.findById(authUser.userId).select(
+    "name email role isActive createdAt"
+  );
 
-  if (!user || user.isBlocked) {
-    throw new AppError(401, "User account is not available");
+  if (!user || !user.isActive) {
+    throw new AppError(404, "User not found");
   }
 
-  return getSafeUser(user);
+  return createAuthUser(user);
+};
+
+// Change password
+const changePassword = async (
+  authUser: IAuthUser,
+  currentPassword: string,
+  newPassword: string
+) => {
+  const user = await User.findById(authUser.userId)
+    .select("+password +refreshTokenHash");
+
+  if (!user || !user.isActive) {
+    throw new AppError(404, "User not found");
+  }
+
+  const isMatched = await bcrypt.compare(
+    currentPassword,
+    user.password
+  );
+
+  if (!isMatched) {
+    throw new AppError(400, "Current password is incorrect");
+  }
+
+  if (currentPassword === newPassword) {
+    throw new AppError(
+      400,
+      "New password must be different from current password"
+    );
+  }
+
+  user.password = await bcrypt.hash(
+    newPassword,
+    env.BCRYPT_SALT_ROUNDS
+  );
+
+  // Revoke existing refresh session
+  (user as typeof user & { refreshTokenHash?: string | null }).refreshTokenHash =
+    null;
+
+  await user.save();
+
+  return { message: "Password changed successfully. Please login again." };
 };
 
 export const AuthService = {
@@ -251,6 +233,5 @@ export const AuthService = {
   refreshAccessToken,
   logout,
   getMe,
-  ACCESS_COOKIE_MAX_AGE,
-  REFRESH_COOKIE_MAX_AGE,
+  changePassword,
 };

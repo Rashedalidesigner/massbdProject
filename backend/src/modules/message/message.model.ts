@@ -1,7 +1,13 @@
 
-import { Schema, model } from "mongoose";
+import mongoose, {
+  Schema,
+  type Model,
+} from "mongoose";
 
-const messageSchema = new Schema(
+import type { IMessage } from "./message.interface.js";
+import { MESSAGE_TYPES } from "./message.constant.js";
+
+const messageSchema = new Schema<IMessage>(
   {
     conversation: {
       type: Schema.Types.ObjectId,
@@ -16,34 +22,47 @@ const messageSchema = new Schema(
       required: true,
     },
 
-    receiver: {
-      type: Schema.Types.ObjectId,
-      ref: "User",
-      required: true,
-    },
-
-    messageType: {
+    type: {
       type: String,
-      enum: ["TEXT", "IMAGE", "LOCATION"],
+      enum: MESSAGE_TYPES,
       default: "TEXT",
+      required: true,
     },
 
     content: {
       type: String,
-      required: true,
+      trim: true,
+      maxlength: 5000,
     },
 
-    isRead: {
-      type: Boolean,
-      default: false,
+    fileUrl: {
+      type: String,
+      default: null,
     },
 
-    readAt: Date,
+    filePublicId: {
+      type: String,
+      default: null,
+    },
+
+    readBy: [
+      {
+        type: Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
+
+    deletedFor: [
+      {
+        type: Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
   },
   {
     timestamps: true,
     versionKey: false,
-  }
+  },
 );
 
 messageSchema.index({
@@ -51,4 +70,11 @@ messageSchema.index({
   createdAt: -1,
 });
 
-export const Message = model("Message", messageSchema);
+messageSchema.index({
+  conversation: 1,
+  sender: 1,
+});
+
+export const Message: Model<IMessage> =
+  (mongoose.models.Message as Model<IMessage>) ||
+  mongoose.model<IMessage>("Message", messageSchema);
